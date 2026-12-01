@@ -148,7 +148,7 @@
         <div class="flex items-center justify-between">
           <div>
             <p id="payout-branch-label" class="text-xs text-blue-100 font-medium">Oylik tarqatish davri</p>
-            <h2 id="payout-period-title" class="text-lg font-extrabold mt-0.5">2026-11</h2>
+            <h2 id="payout-period-title" class="text-lg font-extrabold mt-0.5">2026-12</h2>
           </div>
           <div class="text-right">
             <p class="text-[11px] text-blue-100 font-medium">Oylikda jami ketgan pul</p>
@@ -157,7 +157,7 @@
         </div>
         <div class="bg-white/15 px-3 py-1.5 rounded-xl text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
           <span>📅</span>
-          <span>Har oyning 1-sanasida oylik berish (Bugungacha yig'ilgan hisob)</span>
+          <span>Har oyning 1-sanasida oylik berish (Boshlagan kundan bugungacha)</span>
         </div>
         <div class="flex items-center justify-between pt-1 border-t border-white/15 text-[11px] text-blue-100 font-medium">
           <span id="payout-remaining-count">Tarqatildi: 0/0 kishi</span>
@@ -394,29 +394,46 @@
       return w?.branch || "labzak";
     }
 
-    function calculateWorkedDays(startDateStr, pauses, periodStart, periodEnd) {
-      let wStart = periodStart;
+    // UZLIKSIZ HISOB: start_date dan bugungi kungacha har bir oyning o'z kunlariga bo'lib hisoblaydi
+    function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate) {
+      let startDate = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
       if (startDateStr) {
-        try { wStart = parseDate(startDateStr); } catch (e) {}
+        try {
+          startDate = parseDate(startDateStr);
+        } catch (e) {}
       }
-      const effectiveStart = wStart > periodStart ? wStart : periodStart;
-      if (effectiveStart > periodEnd) return { worked: 0, paused: 0 };
+      if (startDate > todayDate) {
+        return { worked: 0, paused: 0, earned: 0 };
+      }
 
       const ranges = (pauses || []).filter(p => p && p.paused_at).map(p => {
         const pDate = parseDate(p.paused_at);
-        const rDate = p.resumed_at ? parseDate(p.resumed_at) : new Date(periodEnd.getTime() + 86400000);
+        const rDate = p.resumed_at ? parseDate(p.resumed_at) : new Date(todayDate.getTime() + 86400000);
         return [pDate, rDate];
       });
 
-      let worked = 0, paused = 0;
-      let cur = new Date(effectiveStart.getTime());
-      while (cur <= periodEnd) {
+      let worked = 0;
+      let paused = 0;
+      let earnedExact = 0;
+
+      let cur = new Date(startDate.getTime());
+      while (cur <= todayDate) {
         const isPausedDay = ranges.some(([pD, rD]) => cur >= pD && cur < rD);
-        if (isPausedDay) paused++;
-        else worked++;
+        if (isPausedDay) {
+          paused++;
+        } else {
+          worked++;
+          const daysInThatMonth = getDaysInMonth(cur.getFullYear(), cur.getMonth());
+          earnedExact += (baseSalary / daysInThatMonth);
+        }
         cur.setDate(cur.getDate() + 1);
       }
-      return { worked, paused };
+
+      return {
+        worked,
+        paused,
+        earned: Math.round(earnedExact)
+      };
     }
 
     function getWorkerSummary(code) {
@@ -427,14 +444,11 @@
       const carryoverBalance = Number(w.carryover_balance || 0);
 
       const now = nowUz();
-      const daysInCurMonth = getDaysInMonth(now.getFullYear(), now.getMonth());
-      const curMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-      // Bugungi kungacha ishlagan kunlari va yig'gan puli
-      const curCalc = calculateWorkedDays(w.start_date, w.pauses, curMonthStart, todayDate);
-      const percentCur = Number(((curCalc.worked / daysInCurMonth) * 100).toFixed(1));
-      const earnedCur = Math.round((baseSalary / daysInCurMonth) * curCalc.worked);
+      // Boshlagan sanasidan bugungi kungacha uzluksiz hisob (1-sana kelganda 0 ga tushmaydi!)
+      const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate);
+      const percentCur = baseSalary > 0 ? Number(((calc.earned / baseSalary) * 100).toFixed(1)) : 0;
 
       const txs = [];
       Object.entries(state.reports).forEach(([key, r]) => {
@@ -448,7 +462,7 @@
       const totalBonus = txs.filter(t => t.type === 'bonus').reduce((s, t) => s + t.amount, 0);
 
       // Shu kungacha yig'ilgan sof qoldiq
-      const currentBalance = (carryoverBalance + earnedCur + totalBonus) - totalTaken;
+      const currentBalance = (carryoverBalance + calc.earned + totalBonus) - totalTaken;
 
       return {
         code,
@@ -461,11 +475,10 @@
         isPaidCurrent: Boolean(w.is_paid_current),
         lastPaidAmount: Number(w.last_paid_amount || 0),
         tgUserId: w.tg_user_id,
-        workedCur: curCalc.worked,
-        pausedCur: curCalc.paused,
-        daysInCurMonth,
+        workedCur: calc.worked,
+        pausedCur: calc.paused,
         percentCur,
-        earnedCur,
+        earnedCur: calc.earned,
         totalTaken,
         totalBonus,
         currentBalance,
@@ -685,14 +698,13 @@
       showToast(`✅ ${fmt(amount)} so'm saqlandi!`);
     };
 
-    // SHU KUNGACHA ISHLAGAN PULI BO'YICHA OYLIKNI YOPISH
     async function finalizeWorkerPayout(code, paidNow) {
       const s = getWorkerSummary(code);
       if (!s) return;
 
       const nextCarryover = s.currentBalance - paidNow;
       const periodLabel = getCurrentPeriodLabel();
-      let noteText = `Oylik (${s.workedCur} kun ishladi — ${getTodayStr()} gacha)`;
+      let noteText = `Oylik (${s.workedCur} kun ishladi — ${s.startDate} dan ${getTodayStr()} gacha)`;
       if (nextCarryover > 0) {
         noteText += ` | Jamg'armaga o'tdi: +${fmt(nextCarryover)}`;
       } else if (nextCarryover < 0) {
@@ -913,7 +925,6 @@
         `;
       });
 
-      // OYLIK TARQATISH: SHU KUNGACHA YIG'GAN PULI + HAR OYNING 1-SANASI ESLATMASI
       document.getElementById('payout-period-title').textContent = `${getCurrentPeriodLabel()} (${getTodayStr()} gacha)`;
       const payoutListEl = document.getElementById('payout-workers-list');
       payoutListEl.innerHTML = '';
@@ -963,7 +974,7 @@
                   </span>
                 </div>
                 <p class="text-[11px] text-gray-500 mt-1">
-                  Shu kungacha ishladi: <b>${s.workedCur} kun</b> • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${carryText}
+                  Shu kungacha ishladi: <b>${s.workedCur} kun</b> (${s.startDate} dan) • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${carryText}
                 </p>
                 <p class="text-xs font-extrabold ${s.currentBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-1">
                   ${s.currentBalance >= 0 ? `Shu kungacha sof balans: +${fmt(s.currentBalance)} so'm` : `Shu kungacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`}
