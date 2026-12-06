@@ -157,7 +157,7 @@
         </div>
         <div class="bg-white/15 px-3 py-1.5 rounded-xl text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
           <span>📅</span>
-          <span>Har oyning 1-sanasida oylik berish (Boshlagan kundan bugungacha)</span>
+          <span>Oylik olgach kunlar 0 dan boshlanadi, qarz/jamg'arma o'tadi</span>
         </div>
         <div class="flex items-center justify-between pt-1 border-t border-white/15 text-[11px] text-blue-100 font-medium">
           <span id="payout-remaining-count">Tarqatildi: 0/0 kishi</span>
@@ -248,7 +248,7 @@
       <div class="bg-blue-50 p-3 rounded-xl text-xs space-y-1 border border-blue-100">
         <p id="partial-worker-name" class="font-extrabold text-gray-900 text-sm"></p>
         <p id="partial-total-due" class="font-bold text-blue-700"></p>
-        <p class="text-[11px] font-semibold text-indigo-600">📅 Har oyning 1-sanasida oylik berish</p>
+        <p class="text-[11px] font-semibold text-indigo-600">🔄 Tasdiqlangach ishlangan kunlar 0 dan boshlanadi</p>
       </div>
       <input type="hidden" id="partial-worker-code" />
       <input type="hidden" id="partial-total-due-val" />
@@ -261,7 +261,7 @@
         Keyingi oyga o'tadi: 0 so'm
       </div>
       <button onclick="confirmPartialPayout()" class="w-full bg-blue-600 text-white font-bold text-sm py-3 rounded-xl">
-        ✅ Tasdiqlash va Ro'yxatdan chiqarish
+        ✅ Tasdiqlash va 0 dan boshlash
       </button>
     </div>
   </div>
@@ -371,6 +371,12 @@
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
+    function getTomorrowStr() {
+      const d = nowUz();
+      d.setDate(d.getDate() + 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
     function getNowDateTimeStr() {
       const d = nowUz();
       return `${getTodayStr()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -394,7 +400,6 @@
       return w?.branch || "labzak";
     }
 
-    // UZLIKSIZ HISOB: start_date dan bugungi kungacha har bir oyning o'z kunlariga bo'lib hisoblaydi
     function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate) {
       let startDate = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
       if (startDateStr) {
@@ -446,7 +451,6 @@
       const now = nowUz();
       const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-      // Boshlagan sanasidan bugungi kungacha uzluksiz hisob (1-sana kelganda 0 ga tushmaydi!)
       const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate);
       const percentCur = baseSalary > 0 ? Number(((calc.earned / baseSalary) * 100).toFixed(1)) : 0;
 
@@ -461,7 +465,6 @@
       const totalTaken = txs.filter(t => t.type === 'avans').reduce((s, t) => s + t.amount, 0);
       const totalBonus = txs.filter(t => t.type === 'bonus').reduce((s, t) => s + t.amount, 0);
 
-      // Shu kungacha yig'ilgan sof qoldiq
       const currentBalance = (carryoverBalance + calc.earned + totalBonus) - totalTaken;
 
       return {
@@ -698,12 +701,14 @@
       showToast(`✅ ${fmt(amount)} so'm saqlandi!`);
     };
 
+    // OYLIK BERILGAN ZAHOTI KUNLARNI 0 DAN BOSHLASH (ERTANGI KUNDAN YANGI HISOB) VA QARZ/JAMG'ARMANI O'TKAZISH
     async function finalizeWorkerPayout(code, paidNow) {
       const s = getWorkerSummary(code);
       if (!s) return;
 
       const nextCarryover = s.currentBalance - paidNow;
       const periodLabel = getCurrentPeriodLabel();
+      const nextStartDate = getTomorrowStr();
       let noteText = `Oylik (${s.workedCur} kun ishladi — ${s.startDate} dan ${getTodayStr()} gacha)`;
       if (nextCarryover > 0) {
         noteText += ` | Jamg'armaga o'tdi: +${fmt(nextCarryover)}`;
@@ -730,10 +735,14 @@
         await update(ref(db, `reports/${tx.key}`), { is_archived: true });
       }
 
+      const newPauses = s.isPaused ? [{ paused_at: nextStartDate, resumed_at: null }] : [];
+
       await update(ref(db, `workers/${code}`), {
         carryover_balance: nextCarryover,
         is_paid_current: true,
-        last_paid_amount: paidNow
+        last_paid_amount: paidNow,
+        start_date: nextStartDate,
+        pauses: newPauses
       });
     }
 
@@ -741,9 +750,9 @@
       const s = getWorkerSummary(code);
       if (!s) return;
       const amountToPay = Math.max(0, s.currentBalance);
-      if (!confirm(`${s.name} uchun shu kungacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?`)) return;
+      if (!confirm(`${s.name} uchun shu kungacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?\n\nHisob 0 dan boshlanadi.`)) return;
       await finalizeWorkerPayout(code, amountToPay);
-      showToast(`✅ ${s.name} shu kungacha ishlagan pulini oldi (${fmt(amountToPay)} so'm)!`);
+      showToast(`✅ ${s.name} oyligini oldi (${fmt(amountToPay)} so'm) va hisobi 0 dan boshlandi!`);
     };
 
     window.confirmPartialPayout = async () => {
@@ -756,12 +765,12 @@
       const paidNow = Number(rawVal);
       await finalizeWorkerPayout(code, paidNow);
       closeModals();
-      showToast(`✅ Saqlandi (${fmt(paidNow)} so'm) va ro'yxatdan chiqarildi!`);
+      showToast(`✅ Saqlandi (${fmt(paidNow)} so'm), kunlar 0 ga tushirildi va qoldiq keyingi oyga o'tdi!`);
     };
 
     window.startNewMonthForBranch = async () => {
       const branchTitle = BRANCH_LABELS[currentBranch];
-      if (!confirm(`${branchTitle} filiali uchun YANGI OYNI boshlaysizmi?\n\nBarcha xodimlarning ish sanasi bugundan (${getTodayStr()}) yangilanadi, jamg'arma va qarz qoldiqlari esa saqlanib qoladi.`)) return;
+      if (!confirm(`${branchTitle} filiali uchun YANGI OYNI boshlaysizmi?\n\nBarcha oylik olgan xodimlar keyingi oy ro'yxatiga ochiladi, jamg'arma va qarz qoldiqlari esa saqlanib qoladi.`)) return;
 
       const today = getTodayStr();
       const branchCodes = Object.keys(state.workers).filter(
@@ -770,16 +779,17 @@
 
       for (const code of branchCodes) {
         const w = state.workers[code];
-        const newPauses = w.is_paused ? [{ paused_at: today, resumed_at: null }] : [];
+        const newStart = (w.start_date && w.start_date > today) ? w.start_date : today;
+        const newPauses = w.is_paused ? [{ paused_at: newStart, resumed_at: null }] : [];
         await update(ref(db, `workers/${code}`), {
           is_paid_current: false,
           last_paid_amount: 0,
-          start_date: today,
+          start_date: newStart,
           pauses: newPauses
         });
       }
 
-      showToast(`🔄 ${branchTitle} uchun yangi oy boshlandi!`);
+      showToast(`🔄 ${branchTitle} uchun yangi oy ochildi!`);
     };
 
     window.exportArchiveCSV = () => {
