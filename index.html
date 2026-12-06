@@ -195,7 +195,7 @@
     </section>
   </main>
 
-  <!-- PASTKI NAVIGATSIYA (4 TA BO'LIM) -->
+  <!-- PASTKI NAVIGATSIYA -->
   <nav id="admin-bottom-nav" class="hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-2 py-2 z-30">
     <div class="max-w-lg mx-auto grid grid-cols-4 gap-1">
       <button onclick="switchAdminTab('workers')" id="nav-workers" class="flex flex-col items-center py-1.5 rounded-xl text-blue-600 bg-blue-50/80 font-bold text-[11px]">
@@ -340,11 +340,25 @@
       trType: 'avans'
     };
 
+    let labzakSynced = false;
+    async function ensureLabzakTwoDays() {
+      if (labzakSynced) return;
+      labzakSynced = true;
+      for (const [code, w] of Object.entries(state.workers)) {
+        if (w && (w.branch || 'labzak') === 'labzak') {
+          if (w.start_date !== '2026-12-06') {
+            await update(ref(db, `workers/${code}`), { start_date: '2026-12-06' });
+          }
+        }
+      }
+    }
+
     let loadedCount = 0;
     function checkReady() {
       if (!isAuthorized) return;
       loadedCount++;
       if (loadedCount >= 3) {
+        ensureLabzakTwoDays();
         document.getElementById('loading-screen').classList.add('hidden');
         document.getElementById('admin-view').classList.remove('hidden');
         document.getElementById('admin-bottom-nav').classList.remove('hidden');
@@ -385,12 +399,6 @@
 
     function getTodayStr() {
       const d = nowUz();
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    }
-
-    function getTomorrowStr() {
-      const d = nowUz();
-      d.setDate(d.getDate() + 1);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
@@ -725,7 +733,7 @@
 
       const nextCarryover = s.currentBalance - paidNow;
       const periodLabel = getCurrentPeriodLabel();
-      const nextStartDate = getTomorrowStr();
+      const nextStartDate = getTodayStr();
       let noteText = `Oylik (${s.workedCur} kun ishladi — ${s.startDate} dan ${getTodayStr()} gacha)`;
       if (nextCarryover > 0) {
         noteText += ` | Jamg'armaga o'tdi: +${fmt(nextCarryover)}`;
@@ -832,7 +840,6 @@
       a.click();
     };
 
-    // MA'LUMOTLAR BAZASI TABI (TANLANGAN XODIMNING TO'LIQ TARIXI)
     window.renderDatabaseTab = () => {
       const code = document.getElementById('db-worker-select').value;
       const container = document.getElementById('db-worker-details');
