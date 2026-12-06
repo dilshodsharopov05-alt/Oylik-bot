@@ -99,10 +99,10 @@
       <div id="workers-list" class="space-y-3"></div>
     </section>
 
-    <!-- TAB 2: PUL BERISH (AVANS / BONUS) -->
+    <!-- TAB 2: PUL BERISH (AVANS / BONUS / JARIMA) -->
     <section id="tab-finance" class="hidden space-y-4">
       <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-3.5">
-        <h2 id="finance-title" class="text-sm font-bold text-gray-800">💸 Pul berish (Avans / Bonus)</h2>
+        <h2 id="finance-title" class="text-sm font-bold text-gray-800">💸 Pul berish (Avans / Bonus / Jarima)</h2>
 
         <div>
           <label class="block text-xs font-semibold text-gray-600 mb-1">Xodimni tanlang</label>
@@ -111,24 +111,36 @@
 
         <div>
           <label class="block text-xs font-semibold text-gray-600 mb-1">Amaliyot turi</label>
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" id="type-btn-avans" onclick="selectTrType('avans')" class="py-2.5 rounded-xl text-xs font-bold border-2 border-rose-500 bg-rose-50 text-rose-700">
-              💸 Avans (Xarajat)
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" id="type-btn-avans" onclick="selectTrType('avans')" class="py-2.5 rounded-xl text-[11px] font-bold border-2 border-rose-500 bg-rose-50 text-rose-700">
+              💸 Avans
             </button>
-            <button type="button" id="type-btn-bonus" onclick="selectTrType('bonus')" class="py-2.5 rounded-xl text-xs font-bold border border-gray-200 bg-gray-50 text-gray-600">
+            <button type="button" id="type-btn-jarima" onclick="selectTrType('jarima')" class="py-2.5 rounded-xl text-[11px] font-bold border border-gray-200 bg-gray-50 text-gray-600">
+              ⚠️ Jarima
+            </button>
+            <button type="button" id="type-btn-bonus" onclick="selectTrType('bonus')" class="py-2.5 rounded-xl text-[11px] font-bold border border-gray-200 bg-gray-50 text-gray-600">
               🎁 Bonus (+)
             </button>
           </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Summa (so'm)</label>
-          <input type="number" id="tr-amount" placeholder="Masalan: 150000" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-500" />
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-gray-600 mb-1">Summa (so'm)</label>
+            <input type="number" id="tr-amount" placeholder="150000" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-500" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-xs font-semibold text-gray-600">Sana</label>
+              <button type="button" onclick="setYesterdayDate()" class="text-[10px] font-bold text-blue-600 underline">Kecha</button>
+            </div>
+            <input type="date" id="tr-date" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2.5 text-xs font-bold focus:outline-none focus:border-blue-500" />
+          </div>
         </div>
 
         <div>
           <label class="block text-xs font-semibold text-gray-600 mb-1">Izoh (ixtiyoriy)</label>
-          <input type="text" id="tr-note" placeholder="Masalan: Tushlikka, Yo'lkira..." class="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500" />
+          <input type="text" id="tr-note" placeholder="Masalan: Tushlikka, Kechikish uchun..." class="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500" />
         </div>
 
         <button onclick="submitTransaction()" class="w-full bg-blue-600 active:bg-blue-700 text-white font-bold text-sm py-3 rounded-xl shadow-sm">
@@ -137,7 +149,7 @@
       </div>
 
       <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100">
-        <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Oxirgi yopilmagan amaliyotlar</h3>
+        <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Oxirgi yopilmagan amaliyotlar (o'chirish mumkin)</h3>
         <div id="recent-transactions-list" class="space-y-2.5"></div>
       </div>
     </section>
@@ -340,28 +352,17 @@
       trType: 'avans'
     };
 
-    let labzakSynced = false;
-    async function ensureLabzakTwoDays() {
-      if (labzakSynced) return;
-      labzakSynced = true;
-      for (const [code, w] of Object.entries(state.workers)) {
-        if (w && (w.branch || 'labzak') === 'labzak') {
-          if (w.start_date !== '2026-12-06') {
-            await update(ref(db, `workers/${code}`), { start_date: '2026-12-06' });
-          }
-        }
-      }
-    }
-
     let loadedCount = 0;
     function checkReady() {
       if (!isAuthorized) return;
       loadedCount++;
       if (loadedCount >= 3) {
-        ensureLabzakTwoDays();
         document.getElementById('loading-screen').classList.add('hidden');
         document.getElementById('admin-view').classList.remove('hidden');
         document.getElementById('admin-bottom-nav').classList.remove('hidden');
+        if (!document.getElementById('tr-date').value) {
+          document.getElementById('tr-date').value = getTodayStr();
+        }
         syncBranchSwitcherUI();
         renderAdmin();
       }
@@ -402,9 +403,15 @@
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
-    function getNowDateTimeStr() {
+    function getYesterdayStr() {
+      const d = new Date(nowUz().getTime() - 86400000);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getNowDateTimeStr(customDateStr) {
       const d = nowUz();
-      return `${getTodayStr()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const datePart = customDateStr || getTodayStr();
+      return `${datePart} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     }
 
     function parseDate(str) {
@@ -423,6 +430,12 @@
 
     function getWorkerBranch(w) {
       return w?.branch || "labzak";
+    }
+
+    function txTypeInfo(tType) {
+      if (tType === 'bonus') return { label: 'Bonus', icon: '🎁', sign: '+', color: 'text-emerald-600' };
+      if (tType === 'jarima') return { label: 'Jarima', icon: '⚠️', sign: '-', color: 'text-amber-600' };
+      return { label: 'Avans', icon: '💸', sign: '-', color: 'text-rose-600' };
     }
 
     function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate) {
@@ -488,9 +501,10 @@
       txs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
       const totalTaken = txs.filter(t => t.type === 'avans').reduce((s, t) => s + t.amount, 0);
+      const totalPenalty = txs.filter(t => t.type === 'jarima').reduce((s, t) => s + t.amount, 0);
       const totalBonus = txs.filter(t => t.type === 'bonus').reduce((s, t) => s + t.amount, 0);
 
-      const currentBalance = (carryoverBalance + calc.earned + totalBonus) - totalTaken;
+      const currentBalance = (carryoverBalance + calc.earned + totalBonus) - (totalTaken + totalPenalty);
 
       return {
         code,
@@ -508,6 +522,7 @@
         percentCur,
         earnedCur: calc.earned,
         totalTaken,
+        totalPenalty,
         totalBonus,
         currentBalance,
         transactions: txs
@@ -551,6 +566,10 @@
         }
       });
       if (tab === 'database') renderDatabaseTab();
+    };
+
+    window.setYesterdayDate = () => {
+      document.getElementById('tr-date').value = getYesterdayStr();
     };
 
     window.openAddWorkerModal = () => {
@@ -688,22 +707,39 @@
       showToast(`🗑 ${w.name} o'chirildi`);
     };
 
+    window.deleteTransactionConfirm = async (key) => {
+      const r = state.reports[key];
+      if (!r) return;
+      const wName = state.workers[r.worker_id_code]?.name || r.worker_id_code;
+      const info = txTypeInfo(r.type);
+      if (!confirm(`${wName} uchun yozilgan ${fmt(r.amount)} so'mlik ${info.label}ni o'chirasizmi?`)) return;
+      await remove(ref(db, `reports/${key}`));
+      showToast(`🗑 ${fmt(r.amount)} so'm (${info.label}) o'chirildi!`);
+    };
+
     window.selectTrType = (type) => {
       state.trType = type;
       const bAvans = document.getElementById('type-btn-avans');
+      const bJarima = document.getElementById('type-btn-jarima');
       const bBonus = document.getElementById('type-btn-bonus');
+
+      bAvans.className = "py-2.5 rounded-xl text-[11px] font-bold border border-gray-200 bg-gray-50 text-gray-600";
+      bJarima.className = "py-2.5 rounded-xl text-[11px] font-bold border border-gray-200 bg-gray-50 text-gray-600";
+      bBonus.className = "py-2.5 rounded-xl text-[11px] font-bold border border-gray-200 bg-gray-50 text-gray-600";
+
       if (type === 'avans') {
-        bAvans.className = "py-2.5 rounded-xl text-xs font-bold border-2 border-rose-500 bg-rose-50 text-rose-700";
-        bBonus.className = "py-2.5 rounded-xl text-xs font-bold border border-gray-200 bg-gray-50 text-gray-600";
+        bAvans.className = "py-2.5 rounded-xl text-[11px] font-bold border-2 border-rose-500 bg-rose-50 text-rose-700";
+      } else if (type === 'jarima') {
+        bJarima.className = "py-2.5 rounded-xl text-[11px] font-bold border-2 border-amber-500 bg-amber-50 text-amber-800";
       } else {
-        bBonus.className = "py-2.5 rounded-xl text-xs font-bold border-2 border-emerald-500 bg-emerald-50 text-emerald-700";
-        bAvans.className = "py-2.5 rounded-xl text-xs font-bold border border-gray-200 bg-gray-50 text-gray-600";
+        bBonus.className = "py-2.5 rounded-xl text-[11px] font-bold border-2 border-emerald-500 bg-emerald-50 text-emerald-700";
       }
     };
 
     window.submitTransaction = async () => {
       const code = document.getElementById('tr-worker-select').value;
       const amount = Number(document.getElementById('tr-amount').value);
+      const chosenDate = document.getElementById('tr-date').value || getTodayStr();
       const note = document.getElementById('tr-note').value.trim();
 
       if (!code || amount <= 0) {
@@ -719,12 +755,13 @@
         type: state.trType,
         note,
         is_archived: false,
-        date: getNowDateTimeStr()
+        date: getNowDateTimeStr(chosenDate)
       });
 
       document.getElementById('tr-amount').value = '';
       document.getElementById('tr-note').value = '';
-      showToast(`✅ ${fmt(amount)} so'm saqlandi!`);
+      document.getElementById('tr-date').value = getTodayStr();
+      showToast(`✅ ${fmt(amount)} so'm (${chosenDate}) saqlandi!`);
     };
 
     async function finalizeWorkerPayout(code, paidNow) {
@@ -754,6 +791,7 @@
         period_end: getTodayStr(),
         total_bonus: s.totalBonus,
         total_taken: s.totalTaken,
+        total_penalty: s.totalPenalty,
         paid_amount: paidNow,
         next_carryover: nextCarryover,
         period_month: periodLabel,
@@ -828,9 +866,9 @@
         showToast(`📂 ${BRANCH_LABELS[currentBranch]} arxivi bo'sh!`);
         return;
       }
-      let csv = "\uFEFFFilial,Davr,Xodim Ismi,100% Stavka,O'tgan Qoldiq,Bonus,Olingan Avans,Qo'liga Berildi,Keyingi Oyga O'tdi,Izoh,Sana\n";
+      let csv = "\uFEFFFilial,Davr,Xodim Ismi,100% Stavka,O'tgan Qoldiq,Bonus,Olingan Avans,Jarima,Qo'liga Berildi,Keyingi Oyga O'tdi,Izoh,Sana\n";
       items.forEach(i => {
-        csv += `"${BRANCH_LABELS[i.branch || 'labzak']}","${i.period_month || ''}","${i.worker_name || ''}",${i.base_salary || 0},${i.prev_carryover || 0},${i.total_bonus || 0},${i.total_taken || 0},${i.paid_amount || 0},${i.next_carryover || 0},"${i.note || ''}","${i.paid_date || ''}"\n`;
+        csv += `"${BRANCH_LABELS[i.branch || 'labzak']}","${i.period_month || ''}","${i.worker_name || ''}",${i.base_salary || 0},${i.prev_carryover || 0},${i.total_bonus || 0},${i.total_taken || 0},${i.total_penalty || 0},${i.paid_amount || 0},${i.next_carryover || 0},"${i.note || ''}","${i.paid_date || ''}"\n`;
       });
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -853,8 +891,9 @@
         .filter(i => i && i.worker_id_code === code)
         .sort((a, b) => (b.paid_date || '').localeCompare(a.paid_date || ''));
 
-      const allWorkerTxs = Object.values(state.reports)
-        .filter(r => r && r.worker_id_code === code)
+      const allWorkerTxs = Object.entries(state.reports)
+        .filter(([_, r]) => r && r.worker_id_code === code)
+        .map(([key, r]) => ({ key, ...r }))
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
       const openTxs = allWorkerTxs.filter(t => !t.is_archived);
@@ -882,8 +921,8 @@
               <p class="font-extrabold text-white">${fmt(s.earnedCur)}</p>
             </div>
             <div>
-              <p class="text-[10px] text-slate-400">Olgan (avans)</p>
-              <p class="font-extrabold text-rose-300">-${fmt(s.totalTaken)}</p>
+              <p class="text-[10px] text-slate-400">Avans / Jarima</p>
+              <p class="font-extrabold text-rose-300">-${fmt(s.totalTaken + s.totalPenalty)}</p>
             </div>
             <div>
               <p class="text-[10px] text-slate-400">Sof qoldiq</p>
@@ -893,18 +932,23 @@
         </div>
 
         <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-2">
-          <h4 class="text-xs font-extrabold text-gray-800">🧾 Oylik tarqatilgan kundan beri olgan pullari</h4>
-          ${openTxs.length === 0 ? `<p class="text-xs text-gray-400 py-1">Hozircha pul olinmagan</p>` : openTxs.map(t => `
+          <h4 class="text-xs font-extrabold text-gray-800">🧾 Oylik tarqatilgan kundan beri amaliyotlar</h4>
+          ${openTxs.length === 0 ? `<p class="text-xs text-gray-400 py-1">Hozircha yozuv yo'q</p>` : openTxs.map(t => {
+            const info = txTypeInfo(t.type);
+            return `
             <div class="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0 text-xs">
               <div>
-                <p class="font-bold text-gray-800">${t.type === 'bonus' ? '🎁 Bonus' : '💸 Avans'} <span class="font-normal text-gray-400">• ${t.date || ''}</span></p>
+                <p class="font-bold text-gray-800">${info.icon} ${info.label} <span class="font-normal text-gray-400">• ${t.date || ''}</span></p>
                 ${t.note ? `<p class="text-[11px] text-gray-500">${t.note}</p>` : ''}
               </div>
-              <span class="font-extrabold ${t.type === 'bonus' ? 'text-emerald-600' : 'text-rose-600'}">
-                ${t.type === 'bonus' ? '+' : '-'}${fmt(t.amount)} so'm
-              </span>
+              <div class="flex items-center gap-2">
+                <span class="font-extrabold ${info.color}">
+                  ${info.sign}${fmt(t.amount)} so'm
+                </span>
+                <button onclick="deleteTransactionConfirm('${t.key}')" class="p-1.5 rounded-lg bg-rose-50 text-rose-600 active:bg-rose-100 text-xs font-bold" title="O'chirish">🗑</button>
+              </div>
             </div>
-          `).join('')}
+          `;}).join('')}
         </div>
 
         <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-2.5">
@@ -915,7 +959,7 @@
                 <span class="text-blue-700">📅 ${a.period_month || ''} oyi ${a.worked_days != null ? `(${a.worked_days} kun)` : ''}</span>
                 <span class="text-emerald-600">Oldi: ${fmt(a.paid_amount)} so'm</span>
               </div>
-              <p class="text-[11px] text-gray-500">Sana: <b>${a.paid_date || ''}</b> • Avans: ${fmt(a.total_taken)} • Bonus: ${fmt(a.total_bonus)}</p>
+              <p class="text-[11px] text-gray-500">Sana: <b>${a.paid_date || ''}</b> • Avans: ${fmt(a.total_taken)} • Jarima: ${fmt(a.total_penalty || 0)} • Bonus: ${fmt(a.total_bonus)}</p>
               <p class="text-[11px] text-gray-600">${a.note || ''}</p>
             </div>
           `).join('')}
@@ -923,16 +967,18 @@
 
         ${archivedTxs.length > 0 ? `
           <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-2">
-            <h4 class="text-xs font-extrabold text-gray-800">📜 Avvalgi oylarda olgan barcha avans va bonuslari</h4>
-            ${archivedTxs.map(t => `
+            <h4 class="text-xs font-extrabold text-gray-800">📜 Avvalgi oylardagi avans, jarima va bonuslar</h4>
+            ${archivedTxs.map(t => {
+              const info = txTypeInfo(t.type);
+              return `
               <div class="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0 text-xs">
                 <div>
-                  <p class="font-semibold text-gray-700">${t.type === 'bonus' ? 'Bonus' : 'Avans'} <span class="text-gray-400">• ${t.date || ''}</span></p>
+                  <p class="font-semibold text-gray-700">${info.label} <span class="text-gray-400">• ${t.date || ''}</span></p>
                   ${t.note ? `<p class="text-[11px] text-gray-400">${t.note}</p>` : ''}
                 </div>
                 <span class="font-bold text-gray-700">${fmt(t.amount)} so'm</span>
               </div>
-            `).join('')}
+            `;}).join('')}
           </div>
         ` : ''}
       `;
@@ -946,7 +992,7 @@
       document.getElementById('header-subtitle').textContent = `${currentAdminName} • ${getTodayStr()}`;
       document.getElementById('role-badge').textContent = `🏢 ${branchTitle}`;
       document.getElementById('workers-list-title').textContent = `${branchTitle} xodimlari`;
-      document.getElementById('finance-title').textContent = `💸 ${branchTitle} — Pul berish`;
+      document.getElementById('finance-title').textContent = `💸 ${branchTitle} — Avans / Bonus / Jarima`;
       document.getElementById('payout-branch-label').textContent = `${branchTitle} • Oylik davri`;
       document.getElementById('archive-title').textContent = `📂 ${branchTitle} Arxivi`;
 
@@ -1052,24 +1098,28 @@
       document.getElementById('stat-earned-total').textContent = `${fmt(totalPayableToday)} so'm`;
 
       const recentEl = document.getElementById('recent-transactions-list');
-      const allOpenTxs = Object.values(state.reports)
-        .filter(r => r && !r.is_archived && branchCodes.includes(r.worker_id_code))
+      const allOpenTxs = Object.entries(state.reports)
+        .filter(([_, r]) => r && !r.is_archived && branchCodes.includes(r.worker_id_code))
+        .map(([key, r]) => ({ key, ...r }))
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-        .slice(0, 10);
+        .slice(0, 15);
 
       recentEl.innerHTML = allOpenTxs.length ? '' : `<p class="text-xs text-gray-400 text-center py-2">Yopilmagan amaliyotlar yo'q</p>`;
       allOpenTxs.forEach(t => {
         const wName = state.workers[t.worker_id_code]?.name || t.worker_id_code;
-        const isBonus = t.type === 'bonus';
+        const info = txTypeInfo(t.type);
         recentEl.innerHTML += `
           <div class="flex items-center justify-between py-2 border-b border-gray-50 last:border-0 text-xs">
             <div>
               <p class="font-bold text-gray-800">${wName} <span class="font-normal text-gray-400">(${t.date?.slice(5, 16) || ''})</span></p>
-              <p class="text-[11px] text-gray-500">${t.note || (isBonus ? 'Bonus' : 'Avans')}</p>
+              <p class="text-[11px] text-gray-500">${info.icon} ${info.label}${t.note ? ` • ${t.note}` : ''}</p>
             </div>
-            <span class="font-extrabold ${isBonus ? 'text-emerald-600' : 'text-rose-600'}">
-              ${isBonus ? '+' : '-'}${fmt(t.amount)}
-            </span>
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold ${info.color}">
+                ${info.sign}${fmt(t.amount)}
+              </span>
+              <button onclick="deleteTransactionConfirm('${t.key}')" class="p-1.5 rounded-lg bg-rose-50 text-rose-600 active:bg-rose-100 text-xs font-bold" title="O'chirish">🗑</button>
+            </div>
           </div>
         `;
       });
@@ -1113,6 +1163,8 @@
           if (s.carryoverBalance > 0) carryText = ` • Jamg'arma: +${fmt(s.carryoverBalance)}`;
           else if (s.carryoverBalance < 0) carryText = ` • O'tgan qarz: -${fmt(Math.abs(s.carryoverBalance))}`;
 
+          const penText = s.totalPenalty > 0 ? ` • Jarima: ${fmt(s.totalPenalty)}` : '';
+
           payoutListEl.innerHTML += `
             <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-2.5">
               <div>
@@ -1123,7 +1175,7 @@
                   </span>
                 </div>
                 <p class="text-[11px] text-gray-500 mt-1">
-                  Shu kungacha ishladi: <b>${s.workedCur} kun</b> (${s.startDate} dan) • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${carryText}
+                  Shu kungacha ishladi: <b>${s.workedCur} kun</b> (${s.startDate} dan) • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${penText}${carryText}
                 </p>
                 <p class="text-xs font-extrabold ${s.currentBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-1">
                   ${s.currentBalance >= 0 ? `Shu kungacha sof balans: +${fmt(s.currentBalance)} so'm` : `Shu kungacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`}
