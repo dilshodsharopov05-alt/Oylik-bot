@@ -337,11 +337,16 @@
       document.getElementById('access-denied').classList.remove('hidden');
     }
 
+    let fetchInFlight = false;
+    let accessDenied = false;
+
     async function fetchServerState(isInitial = false) {
       if (!initDataRaw) {
         showAccessDenied("Ushbu sahifa faqat Telegram ilovasi ichidan ochiladi (brauzerdan kirish yopilgan).");
         return;
       }
+      if (accessDenied || (fetchInFlight && !isInitial)) return;
+      fetchInFlight = true;
       try {
         const res = await fetch(`${API_BASE_URL}/api/state`, {
           headers: {
@@ -350,7 +355,13 @@
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          showAccessDenied(data.error || "Ruxsat yo'q!");
+          if (res.status === 401 || res.status === 403) {
+            accessDenied = true;
+            showAccessDenied(data.error || "Ruxsat yo'q!");
+          } else if (isInitial) {
+            showToast(`⚠️ ${data.error || "Server xatosi"}`);
+            setTimeout(() => fetchServerState(true), 4000);
+          }
           return;
         }
         currentAdminName = data.admin?.name || "Admin";
@@ -358,7 +369,8 @@
         state.reports = data.reports || {};
         state.archive = data.archive || {};
 
-        if (isInitial) {
+        if (isInitial && !initialLoaded) {
+          initialLoaded = true;
           document.getElementById('loading-screen').classList.add('hidden');
           document.getElementById('admin-view').classList.remove('hidden');
           document.getElementById('admin-bottom-nav').classList.remove('hidden');
@@ -371,11 +383,22 @@
       } catch (e) {
         if (isInitial) {
           showToast("⚠️ Serverga ulanishda xatolik. Render uyg'onmoqda...");
+          // Server uyg'onguncha qayta urinamiz (avval yuklanish ekranida qotib qolardi)
+          setTimeout(() => fetchServerState(true), 4000);
         }
+      } finally {
+        fetchInFlight = false;
       }
     }
 
+    let actionInFlight = false;
+
     async function sendSecureAction(payload) {
+      if (actionInFlight) {
+        showToast("⏳ Oldingi amal bajarilmoqda...");
+        return null;
+      }
+      actionInFlight = true;
       try {
         const res = await fetch(`${API_BASE_URL}/api/action`, {
           method: "POST",
@@ -395,11 +418,16 @@
       } catch (e) {
         showToast("❌ Server bilan aloqa uzildi!");
         return null;
+      } finally {
+        actionInFlight = false;
       }
     }
 
+    let initialLoaded = false;
     fetchServerState(true);
-    setInterval(() => fetchServerState(false), 6000);
+    setInterval(() => {
+      if (!document.hidden && initialLoaded) fetchServerState(false);
+    }, 6000);
 
     function nowUz() {
       const now = new Date();
@@ -409,6 +437,38 @@
 
     function fmt(num) {
       return Number(num || 0).toLocaleString('ru-RU');
+    }
+
+    // Ism/izohlardagi < > " ' & belgilar sahifani buzmasligi uchun
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    // Firebase ro'yxatni ba'zan obyekt ko'rinishida qaytaradi
+    function asList(value) {
+      if (!value) return [];
+      if (Array.isArray(value)) return value.filter(Boolean);
+      if (typeof value === 'object') return Object.keys(value).sort((a, b) => Number(a) - Number(b)).map(k => value[k]).filter(Boolean);
+      return [];
+    }
+
+    // Telegram ichida oddiy confirm() ba'zi qurilmalarda ishlamaydi
+    function askConfirm(message) {
+      return new Promise(resolve => {
+        if (tg && typeof tg.showConfirm === 'function') {
+          try {
+            tg.showConfirm(message, ok => resolve(Boolean(ok)));
+            return;
+          } catch (e) {}
+        }
+        resolve(window.confirm(message));
+      });
+    }
+
+    function csvCell(value) {
+      return `"${String(value ?? '').replace(/"/g, '""')}"`;
     }
 
     function getTodayStr() {
@@ -445,7 +505,21 @@
       return { label: 'Avans', icon: '💸', sign: '-', color: 'text-rose-600' };
     }
 
-    function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate) {
+    // Stavka o'zgargan bo'lsa, har bir kun o'sha kundagi stavka bilan hisoblanadi (server bilan bir xil)
+    function salaryForDay(day, baseSalary, salaryChanges) {
+      const changes = asList(salaryChanges)
+        .filter(c => c && c.date)
+        .map(c => ({ date: parseDate(c.date), old: Number(c.old || 0), next: Number(c.new || 0) }))
+        .sort((a, b) => a.date - b.date);
+      if (!changes.length) return baseSalary;
+      let rate = changes[0].old;
+      for (const c of changes) {
+        if (c.date <= day) rate = c.next; else break;
+      }
+      return rate;
+    }
+
+    function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate, salaryChanges) {
       let startDate = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
       if (startDateStr) {
         try {
@@ -456,9 +530,11 @@
         return { worked: 0, paused: 0, earned: 0 };
       }
 
-      const ranges = (pauses || []).filter(p => p && p.paused_at).map(p => {
+      const ranges = asList(pauses).filter(p => p && p.paused_at).map(p => {
         const pDate = parseDate(p.paused_at);
-        const rDate = p.resumed_at ? parseDate(p.resumed_at) : new Date(todayDate.getTime() + 86400000);
+        const rDate = p.resumed_at
+          ? parseDate(p.resumed_at)
+          : new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 1);
         return [pDate, rDate];
       });
 
@@ -474,7 +550,7 @@
         } else {
           worked++;
           const daysInThatMonth = getDaysInMonth(cur.getFullYear(), cur.getMonth());
-          earnedExact += (baseSalary / daysInThatMonth);
+          earnedExact += (salaryForDay(cur, baseSalary, salaryChanges) / daysInThatMonth);
         }
         cur.setDate(cur.getDate() + 1);
       }
@@ -496,7 +572,7 @@
       const now = nowUz();
       const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-      const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate);
+      const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate, w.salary_changes);
       const percentCur = baseSalary > 0 ? Number(((calc.earned / baseSalary) * 100).toFixed(1)) : 0;
 
       const txs = [];
@@ -638,7 +714,7 @@
     window.createNewWorker = async () => {
       const name = document.getElementById('new-worker-name').value.trim();
       const salary = Number(document.getElementById('new-worker-salary').value);
-      if (!name || salary <= 0) {
+      if (!name || !Number.isInteger(salary) || salary <= 0) {
         showToast("❌ Ism va oylik maoshni to'g'ri kiriting!");
         return;
       }
@@ -659,7 +735,7 @@
     window.saveEditedSalary = async () => {
       const code = document.getElementById('edit-sal-code').value;
       const newSal = Number(document.getElementById('edit-sal-input').value);
-      if (!code || newSal <= 0) {
+      if (!code || !Number.isInteger(newSal) || newSal <= 0) {
         showToast("❌ Summani to'g'ri kiriting!");
         return;
       }
@@ -686,7 +762,7 @@
     window.unbindWorkerTg = async (code) => {
       const w = state.workers[code];
       if (!w) return;
-      if (!confirm(`${w.name} ning Telegram akkaunt ulanishini uzasizmi? (Shundan keyin yangi telefondan qayta ulashi mumkin bo'ladi)`)) return;
+      if (!(await askConfirm(`${w.name} ning Telegram akkaunt ulanishini uzasizmi? (Shundan keyin yangi telefondan qayta ulashi mumkin bo'ladi)`))) return;
       const res = await sendSecureAction({ action: "unbind_tg", code });
       if (res) {
         showToast(`🔓 ${w.name} ning Telegram ulanishi uzildi!`);
@@ -696,7 +772,7 @@
     window.deleteWorkerConfirm = async (code) => {
       const w = state.workers[code];
       if (!w) return;
-      if (!confirm(`${w.name} (${code}) ni bazadan o'chirasizmi?`)) return;
+      if (!(await askConfirm(`${w.name} (${code}) ni ro'yxatdan o'chirasizmi?\n\nUning barcha ma'lumotlari zaxirada saqlanib qoladi.`))) return;
       const res = await sendSecureAction({ action: "delete_worker", code });
       if (res) {
         showToast(`🗑 ${w.name} o'chirildi`);
@@ -708,7 +784,7 @@
       if (!r) return;
       const wName = state.workers[r.worker_id_code]?.name || r.worker_id_code;
       const info = txTypeInfo(r.type);
-      if (!confirm(`${wName} uchun yozilgan ${fmt(r.amount)} so'mlik ${info.label}ni o'chirasizmi?`)) return;
+      if (!(await askConfirm(`${wName} uchun yozilgan ${fmt(r.amount)} so'mlik ${info.label}ni o'chirasizmi?`))) return;
       const res = await sendSecureAction({ action: "delete_transaction", key });
       if (res) {
         showToast(`🗑 ${fmt(r.amount)} so'm (${info.label}) o'chirildi!`);
@@ -740,7 +816,7 @@
       const chosenDate = document.getElementById('tr-date').value || getTodayStr();
       const note = document.getElementById('tr-note').value.trim();
 
-      if (!code || amount <= 0) {
+      if (!code || !Number.isInteger(amount) || amount <= 0) {
         showToast("❌ Xodim va summani kiriting!");
         return;
       }
@@ -766,21 +842,23 @@
       const s = getWorkerSummary(code);
       if (!s) return;
       const amountToPay = Math.max(0, s.currentBalance);
-      if (!confirm(`${s.name} uchun shu kungacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?\n\nHisob 0 dan boshlanadi.`)) return;
+      if (!(await askConfirm(`${s.name} uchun shu kungacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?\n\nHisob 0 dan boshlanadi.`))) return;
+      // To'liq summani server o'zi hozirgi balansdan hisoblaydi (eski ma'lumot bilan xato summa ketmasin)
       const res = await sendSecureAction({
         action: "payout",
         code,
-        paid_now: amountToPay
+        full: true
       });
       if (res) {
-        showToast(`✅ ${s.name} oyligini oldi (${fmt(amountToPay)} so'm) va hisobi 0 dan boshlandi!`);
+        const paid = res.paid != null ? res.paid : amountToPay;
+        showToast(`✅ ${s.name} oyligini oldi (${fmt(paid)} so'm) va hisobi 0 dan boshlandi!`);
       }
     };
 
     window.confirmPartialPayout = async () => {
       const code = document.getElementById('partial-worker-code').value;
       const rawVal = document.getElementById('partial-paid-input').value;
-      if (rawVal === '' || Number(rawVal) < 0) {
+      if (rawVal === '' || !Number.isFinite(Number(rawVal)) || Number(rawVal) < 0 || !Number.isInteger(Number(rawVal))) {
         showToast("❌ Qo'liga berilgan summani kiriting (kamida 0)!");
         return;
       }
@@ -798,7 +876,7 @@
 
     window.startNewMonthForBranch = async () => {
       const branchTitle = BRANCH_LABELS[currentBranch];
-      if (!confirm(`${branchTitle} filiali uchun YANGI OYNI boshlaysizmi?`)) return;
+      if (!(await askConfirm(`${branchTitle} filiali uchun YANGI OYNI boshlaysizmi?`))) return;
       const res = await sendSecureAction({
         action: "start_new_month",
         branch: currentBranch
@@ -816,14 +894,23 @@
       }
       let csv = "\uFEFFFilial,Davr,Xodim Ismi,100% Stavka,O'tgan Qoldiq,Bonus,Olingan Avans,Jarima,Qo'liga Berildi,Keyingi Oyga O'tdi,Izoh,Sana\n";
       items.forEach(i => {
-        csv += `"${BRANCH_LABELS[i.branch || 'labzak']}","${i.period_month || ''}","${i.worker_name || ''}",${i.base_salary || 0},${i.prev_carryover || 0},${i.total_bonus || 0},${i.total_taken || 0},${i.total_penalty || 0},${i.paid_amount || 0},${i.next_carryover || 0},"${i.note || ''}","${i.paid_date || ''}"\n`;
+        csv += [
+          csvCell(BRANCH_LABELS[i.branch || 'labzak']), csvCell(i.period_month), csvCell(i.worker_name),
+          Number(i.base_salary || 0), Number(i.prev_carryover || 0), Number(i.total_bonus || 0),
+          Number(i.total_taken || 0), Number(i.total_penalty || 0), Number(i.paid_amount || 0),
+          Number(i.next_carryover || 0), csvCell(i.note), csvCell(i.paid_date)
+        ].join(',') + "\n";
       });
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `Oylik_${BRANCH_LABELS[currentBranch]}_${getTodayStr()}.csv`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast("📥 Agar fayl yuklanmasa, botdagi \"📂 Arxiv\" bo'limidan Excel yuklab oling.");
     };
 
     window.renderDatabaseTab = () => {
@@ -856,8 +943,8 @@
         <div class="bg-gradient-to-br from-slate-800 to-slate-900 text-white p-4 rounded-2xl shadow-md space-y-2.5">
           <div class="flex items-center justify-between">
             <div>
-              <p class="text-[11px] text-slate-300 font-medium">${sinceText}</p>
-              <h3 class="text-base font-extrabold mt-0.5">${s.name} • ${s.workedCur} kun ishladi</h3>
+              <p class="text-[11px] text-slate-300 font-medium">${esc(sinceText)}</p>
+              <h3 class="text-base font-extrabold mt-0.5">${esc(s.name)} • ${s.workedCur} kun ishladi</h3>
             </div>
             <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-emerald-300">
               ${s.isPaused ? '⏸ Pauzada' : '🟢 Ishlayapti'}
@@ -894,8 +981,8 @@
             return `
             <div class="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0 text-xs">
               <div>
-                <p class="font-bold text-gray-800">${info.icon} ${info.label} <span class="font-normal text-gray-400">• ${t.date || ''}</span></p>
-                ${t.note ? `<p class="text-[11px] text-gray-500">${t.note}</p>` : ''}
+                <p class="font-bold text-gray-800">${info.icon} ${info.label} <span class="font-normal text-gray-400">• ${esc(t.date)}</span></p>
+                ${t.note ? `<p class="text-[11px] text-gray-500">${esc(t.note)}</p>` : ''}
               </div>
               <div class="flex items-center gap-2">
                 <span class="font-extrabold ${info.color}">
@@ -915,8 +1002,8 @@
                 <span class="text-blue-700">📅 ${a.period_month || ''} oyi ${a.worked_days != null ? `(${a.worked_days} kun)` : ''}</span>
                 <span class="text-emerald-600">Oldi: ${fmt(a.paid_amount)} so'm</span>
               </div>
-              <p class="text-[11px] text-gray-500">Sana: <b>${a.paid_date || ''}</b> • Avans: ${fmt(a.total_taken)} • Jarima: ${fmt(a.total_penalty || 0)} • Bonus: ${fmt(a.total_bonus)}</p>
-              <p class="text-[11px] text-gray-600">${a.note || ''}</p>
+              <p class="text-[11px] text-gray-500">Sana: <b>${esc(a.paid_date)}</b> • Avans: ${fmt(a.total_taken)} • Jarima: ${fmt(a.total_penalty || 0)} • Bonus: ${fmt(a.total_bonus)}</p>
+              <p class="text-[11px] text-gray-600">${esc(a.note)}</p>
             </div>
           `).join('')}
         </div>
@@ -929,8 +1016,8 @@
               return `
               <div class="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0 text-xs">
                 <div>
-                  <p class="font-semibold text-gray-700">${info.label} <span class="text-gray-400">• ${t.date || ''}</span></p>
-                  ${t.note ? `<p class="text-[11px] text-gray-400">${t.note}</p>` : ''}
+                  <p class="font-semibold text-gray-700">${info.label} <span class="text-gray-400">• ${esc(t.date)}</span></p>
+                  ${t.note ? `<p class="text-[11px] text-gray-400">${esc(t.note)}</p>` : ''}
                 </div>
                 <span class="font-bold text-gray-700">${fmt(t.amount)} so'm</span>
               </div>
@@ -968,7 +1055,7 @@
       dbSelectEl.innerHTML = '';
 
       if (branchCodes.length === 0) {
-        listEl.innerHTML = `<div class="bg-white p-6 rounded-2xl text-center text-xs text-gray-500">${branchTitle} filialida hozircha ishchilar yo'q. "Yangi ishchi" tugmasini bosing.</div>`;
+        listEl.innerHTML = `<div class="bg-white p-6 rounded-2xl text-center text-xs text-gray-500">${esc(branchTitle)} filialida hozircha ishchilar yo'q. "Yangi ishchi" tugmasini bosing.</div>`;
       }
 
       branchCodes.forEach(code => {
@@ -1005,7 +1092,7 @@
             <div class="flex items-start justify-between">
               <div>
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-sm font-extrabold text-gray-900">${s.name}</span>
+                  <span class="text-sm font-extrabold text-gray-900">${esc(s.name)}</span>
                   <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${s.isPaused ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">
                     ${s.isPaused ? '⏸ Pauzada' : '🟢 Ishlayapti'}
                   </span>
@@ -1067,8 +1154,8 @@
         recentEl.innerHTML += `
           <div class="flex items-center justify-between py-2 border-b border-gray-50 last:border-0 text-xs">
             <div>
-              <p class="font-bold text-gray-800">${wName} <span class="font-normal text-gray-400">(${t.date?.slice(5, 16) || ''})</span></p>
-              <p class="text-[11px] text-gray-500">${info.icon} ${info.label}${t.note ? ` • ${t.note}` : ''}</p>
+              <p class="font-bold text-gray-800">${esc(wName)} <span class="font-normal text-gray-400">(${esc(t.date?.slice(5, 16) || '')})</span></p>
+              <p class="text-[11px] text-gray-500">${info.icon} ${info.label}${t.note ? ` • ${esc(t.note)}` : ''}</p>
             </div>
             <div class="flex items-center gap-2">
               <span class="font-extrabold ${info.color}">
@@ -1125,7 +1212,7 @@
             <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-2.5">
               <div>
                 <div class="flex items-center justify-between gap-1">
-                  <p class="text-sm font-extrabold text-gray-900">${idx + 1}. ${s.name}</p>
+                  <p class="text-sm font-extrabold text-gray-900">${idx + 1}. ${esc(s.name)}</p>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 whitespace-nowrap">
                     📅 Har oyning 1-sanasida oylik berish
                   </span>
@@ -1171,10 +1258,10 @@
         archEl.innerHTML += `
           <div class="bg-white p-3.5 rounded-2xl card-shadow border border-gray-100 text-xs space-y-1">
             <div class="flex justify-between font-bold">
-              <span class="text-gray-900">${item.worker_name} <span class="text-blue-600">[${item.period_month || ''}]</span></span>
+              <span class="text-gray-900">${esc(item.worker_name)} <span class="text-blue-600">[${esc(item.period_month)}]</span></span>
               <span class="text-emerald-600">Berildi: ${fmt(item.paid_amount)} so'm</span>
             </div>
-            <p class="text-[11px] text-gray-500">${item.note || ''}</p>
+            <p class="text-[11px] text-gray-500">${esc(item.note)}</p>
           </div>
         `;
       });
