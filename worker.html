@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mening hisobim</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f3f4f6;
+      color: #111827;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .card-shadow { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04); }
+  </style>
+</head>
+<body class="pb-10">
+
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 px-4 py-3">
+    <div class="max-w-lg mx-auto flex items-center justify-between">
+      <div>
+        <h1 class="text-sm font-extrabold text-gray-900 tracking-tight">👷 Mening hisobim</h1>
+        <p id="header-subtitle" class="text-[11px] text-gray-500 font-medium mt-0.5">Yuklanmoqda...</p>
+      </div>
+      <button onclick="loadData()" class="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-blue-50 text-blue-600 border border-blue-100">🔄 Yangilash</button>
+    </div>
+  </header>
+
+  <div id="loading-screen" class="max-w-lg mx-auto px-4 py-20 text-center">
+    <div class="inline-block w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-3"></div>
+    <p class="text-sm font-semibold text-gray-600">Hisobingiz yuklanmoqda...</p>
+    <p class="text-[11px] text-gray-400 mt-1">Server uyg'onayotgan bo'lsa, 30 soniyagacha vaqt olishi mumkin.</p>
+  </div>
+
+  <div id="message-screen" class="hidden max-w-lg mx-auto px-4 py-20 text-center space-y-2">
+    <div id="message-icon" class="text-4xl">🔒</div>
+    <h2 id="message-title" class="text-base font-extrabold text-gray-900"></h2>
+    <p id="message-text" class="text-xs text-gray-500"></p>
+  </div>
+
+  <main id="worker-view" class="hidden max-w-lg mx-auto px-4 pt-4 space-y-4"></main>
+
+  <script>
+    const API_BASE_URL = "https://oylik1.onrender.com";
+    const tg = window.Telegram?.WebApp;
+    let initDataRaw = "";
+
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      initDataRaw = tg.initData || "";
+    }
+
+    const fmt = (n) => (Number(n) || 0).toLocaleString("ru-RU").replace(/,/g, " ") + " so'm";
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const MONTHS = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"];
+    const monthLabel = (p) => {
+      const m = /^(\d{4})-(\d{2})/.exec(p || "");
+      return m ? `${MONTHS[parseInt(m[2], 10) - 1]} ${m[1]}` : (p || "—");
+    };
+    const TX = {
+      avans: { label: "Avans", icon: "💸", cls: "text-rose-600", sign: "−" },
+      jarima: { label: "Jarima", icon: "⚠️", cls: "text-amber-600", sign: "−" },
+      bonus: { label: "Bonus", icon: "🎁", cls: "text-emerald-600", sign: "+" },
+    };
+
+    function show(id) {
+      for (const el of ["loading-screen", "message-screen", "worker-view"]) {
+        document.getElementById(el).classList.toggle("hidden", el !== id);
+      }
+    }
+
+    function showMessage(icon, title, text) {
+      document.getElementById("message-icon").textContent = icon;
+      document.getElementById("message-title").textContent = title;
+      document.getElementById("message-text").textContent = text;
+      document.getElementById("header-subtitle").textContent = "";
+      show("message-screen");
+    }
+
+    async function loadData() {
+      if (!initDataRaw) {
+        showMessage("📱", "Telegram orqali oching", "Bu sahifa faqat Telegram bot ichidagi \"📱 Hisobim\" tugmasi orqali ochiladi.");
+        return;
+      }
+      show("loading-screen");
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/me`, {
+          headers: { "X-Telegram-Init-Data": initDataRaw },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 404 && data.error === "not_linked") {
+          showMessage("🔗", "Hisob ulanmagan", "Avval botga 7 xonali ID kodingizni yuboring. Shundan keyin bu yerda hisobingiz ko'rinadi.");
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          showMessage("🔒", "Kirish imkoni yo'q", data.error || "Server bilan bog'lanib bo'lmadi. Birozdan keyin qayta urinib ko'ring.");
+          return;
+        }
+        render(data);
+      } catch (e) {
+        showMessage("⚠️", "Ulanish xatosi", "Internet yoki server bilan muammo. \"Yangilash\" tugmasini bosib qayta urinib ko'ring.");
+      }
+    }
+
+    function render(data) {
+      document.getElementById("header-subtitle").textContent = `Bugun: ${data.today}`;
+      const main = document.getElementById("worker-view");
+      main.innerHTML = data.workers.map(renderWorker).join('<hr class="border-gray-300 my-6">');
+      show("worker-view");
+    }
+
+    function row(label, value, cls = "text-gray-900") {
+      return `<div class="flex items-center justify-between py-2 border-b border-gray-100 last:border-0">
+        <span class="text-xs text-gray-500 font-medium">${label}</span>
+        <span class="text-sm font-bold ${cls}">${value}</span>
+      </div>`;
+    }
+
+    function renderWorker(w) {
+      const balance = w.current_balance;
+      const balanceCard = balance >= 0
+        ? `<div class="bg-gradient-to-br from-blue-600 to-blue-700 text-white p-4 rounded-2xl card-shadow">
+             <p class="text-[11px] font-semibold opacity-80">Bugungi kunga olishingiz kerak bo'lgan summa</p>
+             <p class="text-2xl font-extrabold mt-1">${fmt(balance)}</p>
+           </div>`
+        : `<div class="bg-gradient-to-br from-rose-500 to-rose-600 text-white p-4 rounded-2xl card-shadow">
+             <p class="text-[11px] font-semibold opacity-80">Ortiqcha olingan (qarz)</p>
+             <p class="text-2xl font-extrabold mt-1">${fmt(Math.abs(balance))}</p>
+           </div>`;
+
+      const status = w.is_paused
+        ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-600 border border-amber-100">⏸ Pauzada</span>`
+        : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">🟢 Ishlamoqda</span>`;
+
+      let carry = "";
+      if (w.carryover_balance > 0) carry = row("O'tgan oydan qolgan", "+" + fmt(w.carryover_balance), "text-emerald-600");
+      else if (w.carryover_balance < 0) carry = row("O'tgan oydan qarz", "−" + fmt(Math.abs(w.carryover_balance)), "text-rose-600");
+
+      const txs = w.transactions.length
+        ? w.transactions.map((t) => {
+            const m = TX[t.type] || TX.avans;
+            return `<div class="flex items-start justify-between py-2.5 border-b border-gray-100 last:border-0 gap-3">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-gray-800">${m.icon} ${m.label}</p>
+                <p class="text-[11px] text-gray-400 mt-0.5">${esc((t.date || "").slice(0, 16))}${t.note ? " · " + esc(t.note) : ""}</p>
+              </div>
+              <span class="text-sm font-extrabold whitespace-nowrap ${m.cls}">${m.sign}${fmt(t.amount)}</span>
+            </div>`;
+          }).join("")
+        : `<p class="text-xs text-gray-400 py-3 text-center">Bu davrda avans, bonus yoki jarima yo'q.</p>`;
+
+      const archives = w.archives.length
+        ? w.archives.map((a) => `
+            <details class="py-2.5 border-b border-gray-100 last:border-0">
+              <summary class="flex items-center justify-between cursor-pointer list-none">
+                <span class="text-xs font-bold text-gray-800">📅 ${esc(monthLabel(a.period_month))}</span>
+                <span class="text-sm font-extrabold text-blue-600">${fmt(a.paid_amount)}</span>
+              </summary>
+              <div class="mt-2 bg-gray-50 rounded-xl px-3 py-1">
+                ${row("Davr", `${esc(a.period_start)} — ${esc(a.period_end)}`, "text-gray-700 text-xs")}
+                ${row("Ishlagan kunlar", a.worked_days + " kun")}
+                ${row("Hisoblangan oylik", fmt(a.earned_salary))}
+                ${row("Bonus", "+" + fmt(a.total_bonus), "text-emerald-600")}
+                ${row("Avans", "−" + fmt(a.total_taken), "text-rose-600")}
+                ${row("Jarima", "−" + fmt(a.total_penalty), "text-amber-600")}
+                ${row("Berilgan", fmt(a.paid_amount), "text-blue-600")}
+                ${a.next_carryover ? row(a.next_carryover > 0 ? "Keyingi oyga qoldi" : "Keyingi oyga qarz", fmt(Math.abs(a.next_carryover)), a.next_carryover > 0 ? "text-emerald-600" : "text-rose-600") : ""}
+                ${row("To'langan sana", esc(a.paid_date), "text-gray-700 text-xs")}
+              </div>
+            </details>`).join("")
+        : `<p class="text-xs text-gray-400 py-3 text-center">Hali yopilgan oylar yo'q.</p>`;
+
+      return `
+        <section class="space-y-4">
+          <div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-base font-extrabold text-gray-900 truncate">${esc(w.name)}</h2>
+              ${status}
+            </div>
+            <p class="text-[11px] text-gray-500 mt-1">🏢 ${esc(w.branch_label)} · Davr boshlangan: ${esc(w.start_date)}</p>
+          </div>
+
+          ${balanceCard}
+
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="bg-white p-3 rounded-2xl card-shadow border border-gray-100">
+              <p class="text-[11px] text-gray-500 font-medium">Ishlagan</p>
+              <p class="text-lg font-extrabold text-emerald-600 mt-0.5">${w.worked_days} kun</p>
+            </div>
+            <div class="bg-white p-3 rounded-2xl card-shadow border border-gray-100">
+              <p class="text-[11px] text-gray-500 font-medium">Pauza</p>
+              <p class="text-lg font-extrabold text-amber-500 mt-0.5">${w.paused_days} kun</p>
+            </div>
+            <div class="bg-white p-3 rounded-2xl card-shadow border border-gray-100">
+              <p class="text-[11px] text-gray-500 font-medium">Oyning</p>
+              <p class="text-lg font-extrabold text-blue-600 mt-0.5">${w.percent}%</p>
+            </div>
+          </div>
+
+          <div class="bg-white px-4 py-2 rounded-2xl card-shadow border border-gray-100">
+            <h3 class="text-xs font-extrabold text-gray-800 pt-2 pb-1">🧮 Hisob-kitob</h3>
+            ${row("Oylik stavka (100%)", fmt(w.base_salary))}
+            ${carry}
+            ${row(`Ishlagan kunlar uchun (${w.worked_days} kun)`, fmt(w.earned_salary))}
+            ${row("Bonuslar", "+" + fmt(w.total_bonus), "text-emerald-600")}
+            ${row("Avanslar", "−" + fmt(w.total_taken), "text-rose-600")}
+            ${row("Jarimalar", "−" + fmt(w.total_penalty), "text-amber-600")}
+            ${row("Jami qoldiq", (balance < 0 ? "−" : "") + fmt(Math.abs(balance)), balance < 0 ? "text-rose-600" : "text-blue-600")}
+          </div>
+
+          <div class="bg-white px-4 py-2 rounded-2xl card-shadow border border-gray-100">
+            <h3 class="text-xs font-extrabold text-gray-800 pt-2 pb-1">📜 Joriy davrdagi yozuvlar</h3>
+            ${txs}
+          </div>
+
+          <div class="bg-white px-4 py-2 rounded-2xl card-shadow border border-gray-100">
+            <h3 class="text-xs font-extrabold text-gray-800 pt-2 pb-1">🗂 O'tgan oylar</h3>
+            ${archives}
+          </div>
+
+          <p class="text-[10px] text-gray-400 text-center">Bu sahifa faqat ko'rish uchun. Savollar bo'lsa, administratorga murojaat qiling.</p>
+        </section>`;
+    }
+
+    loadData();
+  </script>
+</body>
+</html>
