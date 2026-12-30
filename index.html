@@ -603,7 +603,7 @@
 
       const txs = [];
       Object.entries(state.reports).forEach(([key, r]) => {
-        if (r && r.worker_id_code === code && !r.is_archived && (!periodEnd || (r.date || '').slice(0, 10) <= endStr)) {
+        if (r && r.worker_id_code === code && !r.is_archived && (!periodEnd || r.type !== 'bonus' || (r.date || '').slice(0, 10) <= endStr)) {
           txs.push({ key, ...r, amount: Number(r.amount || 0) });
         }
       });
@@ -614,6 +614,27 @@
       const totalBonus = txs.filter(t => t.type === 'bonus').reduce((s, t) => s + t.amount, 0);
 
       const currentBalance = (carryoverBalance + calc.earned + totalBonus) - (totalTaken + totalPenalty);
+
+      // Oylik kechikdi: eski davr yopilmaguncha turadi (avans va jarima undan ayiriladi),
+      // yonida yangi davr hisoblanadi (oylik kunidan keyingi bonus unga qo'shiladi)
+      let late = null;
+      if (!periodEnd) {
+        const oldEnd = payoutPeriodEnd(w);
+        if (oldEnd < todayDate) {
+          const old = getWorkerSummary(code, oldEnd);
+          const newEarned = calc.earned - old.earnedCur;
+          late = {
+            old,
+            newStart: dateToStr(new Date(oldEnd.getFullYear(), oldEnd.getMonth(), oldEnd.getDate() + 1)),
+            newDays: calc.worked - old.workedCur,
+            newPaused: calc.paused - old.pausedCur,
+            newEarned,
+            newPercent: baseSalary > 0 ? Number(((newEarned / baseSalary) * 100).toFixed(1)) : 0,
+            newBonus: totalBonus - old.totalBonus,
+            newBalance: currentBalance - old.currentBalance
+          };
+        }
+      }
 
       return {
         code,
@@ -635,6 +656,7 @@
         totalPenalty,
         totalBonus,
         currentBalance,
+        late,
         transactions: txs
       };
     }
@@ -697,6 +719,37 @@
       document.getElementById('modal-edit-salary').classList.remove('hidden');
       document.getElementById('modal-edit-salary').classList.add('flex');
     };
+
+    function periodBar(title, days, paused, percent, earned, color) {
+      return `
+        <div class="space-y-1">
+          <div class="flex justify-between text-[11px] font-semibold gap-2">
+            <span class="text-gray-600">${title}${days} kun (Pauza: ${paused})</span>
+            <span class="${color.text} whitespace-nowrap">${percent}% (${fmt(earned)} so'm)</span>
+          </div>
+          <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+            <div class="h-full ${color.bar} rounded-full transition-all" style="width: ${Math.max(0, Math.min(100, percent))}%"></div>
+          </div>
+        </div>`;
+    }
+
+    // Odatda bitta indikator, oylik kechiksa ikkita: to'lgan eski davr va yangi davr
+    function periodBars(s) {
+      const blue = { text: 'text-blue-600', bar: 'bg-blue-600' };
+      const l = s.late;
+      if (!l) return periodBar('Ishladi: ', s.workedCur, s.pausedCur, s.percentCur, s.earnedCur, blue);
+      const o = l.old;
+      const minus = o.totalTaken + o.totalPenalty;
+      return `
+        <div class="space-y-1">
+          ${periodBar(`⏰ Eski davr (${o.startDate.slice(5)} — ${o.periodEnd.slice(5)}): `, o.workedCur, o.pausedCur, o.percentCur, o.earnedCur, { text: 'text-amber-600', bar: 'bg-amber-500' })}
+          <p class="text-[11px] text-gray-500">Avans/jarima: -${fmt(minus)} • Beriladigan: <b class="${o.currentBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${fmt(o.currentBalance)} so'm</b></p>
+        </div>
+        <div class="space-y-1">
+          ${periodBar(`🆕 Yangi davr (${l.newStart.slice(5)} dan): `, l.newDays, l.newPaused, l.newPercent, l.newEarned, blue)}
+          ${l.newBonus ? `<p class="text-[11px] text-gray-500">Bonus: +${fmt(l.newBonus)} • Jami: <b class="text-emerald-600">${fmt(l.newBalance)} so'm</b></p>` : ''}
+        </div>`;
+    }
 
     window.openPartialPayoutModal = (code) => {
       const s = getPayoutSummary(code);
@@ -1134,15 +1187,7 @@
               <button onclick="deleteWorkerConfirm('${code}')" class="text-gray-400 hover:text-rose-500 text-xs p-1">🗑</button>
             </div>
 
-            <div class="space-y-1">
-              <div class="flex justify-between text-[11px] font-semibold">
-                <span class="text-gray-600">Ishladi: ${s.workedCur} kun (Pauza: ${s.pausedCur})</span>
-                <span class="text-blue-600">${s.percentCur}% (${fmt(s.earnedCur)} so'm)</span>
-              </div>
-              <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                <div class="h-full bg-blue-600 rounded-full transition-all" style="width: ${Math.min(100, s.percentCur)}%"></div>
-              </div>
-            </div>
+            ${periodBars(s)}
 
             <div class="flex items-center justify-between pt-1 border-t border-gray-100 text-xs">
               <div>
