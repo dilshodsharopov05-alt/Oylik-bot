@@ -169,7 +169,7 @@
         </div>
         <div class="bg-white/15 px-3 py-1.5 rounded-xl text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
           <span>📅</span>
-          <span>Oylik berilgach eski davr yopiladi, qarz/jamg'arma yangi davrga o'tadi</span>
+          <span>Oylik olgach kunlar 0 dan boshlanadi, qarz/jamg'arma o'tadi</span>
         </div>
         <div class="flex items-center justify-between pt-1 border-t border-white/15 text-[11px] text-blue-100 font-medium">
           <span id="payout-remaining-count">Tarqatildi: 0/0 kishi</span>
@@ -490,6 +490,11 @@
       return new Date(year, monthZeroIndexed + 1, 0).getDate();
     }
 
+    function getCurrentPeriodLabel() {
+      const now = nowUz();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    }
+
     function getWorkerBranch(w) {
       return w?.branch || "labzak";
     }
@@ -514,7 +519,7 @@
       return rate;
     }
 
-    function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate, salaryChanges, payday) {
+    function calculateContinuousEarnings(startDateStr, pauses, baseSalary, todayDate, salaryChanges) {
       let startDate = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
       if (startDateStr) {
         try {
@@ -544,7 +549,8 @@
           paused++;
         } else {
           worked++;
-          earnedExact += (salaryForDay(cur, baseSalary, salaryChanges) / payPeriodDays(cur, payday));
+          const daysInThatMonth = getDaysInMonth(cur.getFullYear(), cur.getMonth());
+          earnedExact += (salaryForDay(cur, baseSalary, salaryChanges) / daysInThatMonth);
         }
         cur.setDate(cur.getDate() + 1);
       }
@@ -556,38 +562,7 @@
       };
     }
 
-    // Oylik tarqatish sanasi (server bilan bir xil)
-    const BRANCH_PAYDAY = { labzak: 5, qoraqamish: 1 };
-
-    function dateToStr(d) {
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    }
-
-    function branchPayday(w) {
-      return BRANCH_PAYDAY[getWorkerBranch(w)] || 1;
-    }
-
-    // Shu kun kiradigan oylik davri necha kun (davr boshlangan oyning kunlar soni)
-    function payPeriodDays(day, payday) {
-      return getDaysInMonth(day.getFullYear(), day.getDate() > payday ? day.getMonth() : day.getMonth() - 1);
-    }
-
-    // Hozir oylik berilsa, davr qaysi kun bilan yopiladi: oxirgi oylik kuni yoki (u hali kelmagan bo'lsa) bugun
-    function payoutPeriodEnd(w) {
-      const now = nowUz();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const payday = branchPayday(w);
-      const lastPayday = new Date(today.getFullYear(), today.getMonth() - (today.getDate() >= payday ? 0 : 1), payday);
-      const start = w.start_date ? parseDate(w.start_date) : new Date(today.getFullYear(), today.getMonth(), 1);
-      return start <= lastPayday ? lastPayday : today;
-    }
-
-    function getPayoutSummary(code) {
-      const w = state.workers[code];
-      return w ? getWorkerSummary(code, payoutPeriodEnd(w)) : null;
-    }
-
-    function getWorkerSummary(code, periodEnd = null) {
+    function getWorkerSummary(code) {
       const w = state.workers[code];
       if (!w) return null;
 
@@ -595,15 +570,14 @@
       const carryoverBalance = Number(w.carryover_balance || 0);
 
       const now = nowUz();
-      const todayDate = periodEnd || new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const endStr = dateToStr(todayDate);
+      const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-      const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate, w.salary_changes, branchPayday(w));
+      const calc = calculateContinuousEarnings(w.start_date, w.pauses, baseSalary, todayDate, w.salary_changes);
       const percentCur = baseSalary > 0 ? Number(((calc.earned / baseSalary) * 100).toFixed(1)) : 0;
 
       const txs = [];
       Object.entries(state.reports).forEach(([key, r]) => {
-        if (r && r.worker_id_code === code && !r.is_archived && (!periodEnd || r.type !== 'bonus' || (r.date || '').slice(0, 10) <= endStr)) {
+        if (r && r.worker_id_code === code && !r.is_archived) {
           txs.push({ key, ...r, amount: Number(r.amount || 0) });
         }
       });
@@ -615,27 +589,6 @@
 
       const currentBalance = (carryoverBalance + calc.earned + totalBonus) - (totalTaken + totalPenalty);
 
-      // Oylik kechikdi: eski davr yopilmaguncha turadi (avans va jarima undan ayiriladi),
-      // yonida yangi davr hisoblanadi (oylik kunidan keyingi bonus unga qo'shiladi)
-      let late = null;
-      if (!periodEnd) {
-        const oldEnd = payoutPeriodEnd(w);
-        if (oldEnd < todayDate) {
-          const old = getWorkerSummary(code, oldEnd);
-          const newEarned = calc.earned - old.earnedCur;
-          late = {
-            old,
-            newStart: dateToStr(new Date(oldEnd.getFullYear(), oldEnd.getMonth(), oldEnd.getDate() + 1)),
-            newDays: calc.worked - old.workedCur,
-            newPaused: calc.paused - old.pausedCur,
-            newEarned,
-            newPercent: baseSalary > 0 ? Number(((newEarned / baseSalary) * 100).toFixed(1)) : 0,
-            newBonus: totalBonus - old.totalBonus,
-            newBalance: currentBalance - old.currentBalance
-          };
-        }
-      }
-
       return {
         code,
         name: w.name,
@@ -643,7 +596,6 @@
         baseSalary,
         carryoverBalance,
         startDate: w.start_date || getTodayStr(),
-        periodEnd: endStr,
         isPaused: Boolean(w.is_paused),
         isPaidCurrent: Boolean(w.is_paid_current),
         lastPaidAmount: Number(w.last_paid_amount || 0),
@@ -656,7 +608,6 @@
         totalPenalty,
         totalBonus,
         currentBalance,
-        late,
         transactions: txs
       };
     }
@@ -720,47 +671,16 @@
       document.getElementById('modal-edit-salary').classList.add('flex');
     };
 
-    function periodBar(title, days, paused, percent, earned, color) {
-      return `
-        <div class="space-y-1">
-          <div class="flex justify-between text-[11px] font-semibold gap-2">
-            <span class="text-gray-600">${title}${days} kun (Pauza: ${paused})</span>
-            <span class="${color.text} whitespace-nowrap">${percent}% (${fmt(earned)} so'm)</span>
-          </div>
-          <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div class="h-full ${color.bar} rounded-full transition-all" style="width: ${Math.max(0, Math.min(100, percent))}%"></div>
-          </div>
-        </div>`;
-    }
-
-    // Odatda bitta indikator, oylik kechiksa ikkita: to'lgan eski davr va yangi davr
-    function periodBars(s) {
-      const blue = { text: 'text-blue-600', bar: 'bg-blue-600' };
-      const l = s.late;
-      if (!l) return periodBar('Ishladi: ', s.workedCur, s.pausedCur, s.percentCur, s.earnedCur, blue);
-      const o = l.old;
-      const minus = o.totalTaken + o.totalPenalty;
-      return `
-        <div class="space-y-1">
-          ${periodBar(`⏰ Eski davr (${o.startDate.slice(5)} — ${o.periodEnd.slice(5)}): `, o.workedCur, o.pausedCur, o.percentCur, o.earnedCur, { text: 'text-amber-600', bar: 'bg-amber-500' })}
-          <p class="text-[11px] text-gray-500">Avans/jarima: -${fmt(minus)} • Beriladigan: <b class="${o.currentBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${fmt(o.currentBalance)} so'm</b></p>
-        </div>
-        <div class="space-y-1">
-          ${periodBar(`🆕 Yangi davr (${l.newStart.slice(5)} dan): `, l.newDays, l.newPaused, l.newPercent, l.newEarned, blue)}
-          ${l.newBonus ? `<p class="text-[11px] text-gray-500">Bonus: +${fmt(l.newBonus)} • Jami: <b class="text-emerald-600">${fmt(l.newBalance)} so'm</b></p>` : ''}
-        </div>`;
-    }
-
     window.openPartialPayoutModal = (code) => {
-      const s = getPayoutSummary(code);
+      const s = getWorkerSummary(code);
       if (!s) return;
       document.getElementById('partial-worker-code').value = code;
       document.getElementById('partial-total-due-val').value = s.currentBalance;
       document.getElementById('partial-worker-name').textContent = `👤 ${s.name} (${BRANCH_LABELS[s.branch]})`;
       document.getElementById('partial-total-due').textContent =
         s.currentBalance >= 0
-          ? `${s.periodEnd} gacha yig'ilgan balans: +${fmt(s.currentBalance)} so'm (${s.workedCur} kun)`
-          : `${s.periodEnd} gacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`;
+          ? `Shu kungacha yig'ilgan balans: +${fmt(s.currentBalance)} so'm (${s.workedCur} kun)`
+          : `Shu kungacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`;
       document.getElementById('partial-paid-input').value = s.currentBalance > 0 ? '' : '0';
       updatePartialPreview();
       document.getElementById('modal-partial-payout').classList.remove('hidden');
@@ -919,12 +839,10 @@
     };
 
     window.payFullWorker = async (code) => {
-      const s = getPayoutSummary(code);
+      const s = getWorkerSummary(code);
       if (!s) return;
       const amountToPay = Math.max(0, s.currentBalance);
-      const earlyNote = parseDate(s.periodEnd).getDate() !== BRANCH_PAYDAY[s.branch]
-        ? "\n\n⚠️ Oylik kuni hali kelmagan: davr bugungi kun bilan yopiladi." : "";
-      if (!(await askConfirm(`${s.name} uchun ${s.periodEnd} gacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?\n\nYangi davr keyingi kundan hisoblanadi.${earlyNote}`))) return;
+      if (!(await askConfirm(`${s.name} uchun shu kungacha ishlagan ${fmt(amountToPay)} so'm to'liq berilganini tasdiqlaysizmi?\n\nHisob 0 dan boshlanadi.`))) return;
       // To'liq summani server o'zi hozirgi balansdan hisoblaydi (eski ma'lumot bilan xato summa ketmasin)
       const res = await sendSecureAction({
         action: "payout",
@@ -933,7 +851,7 @@
       });
       if (res) {
         const paid = res.paid != null ? res.paid : amountToPay;
-        showToast(`✅ ${s.name} oyligini oldi (${fmt(paid)} so'm), hisob yopildi!`);
+        showToast(`✅ ${s.name} oyligini oldi (${fmt(paid)} so'm) va hisobi 0 dan boshlandi!`);
       }
     };
 
@@ -952,7 +870,7 @@
       });
       if (res) {
         closeModals();
-        showToast(`✅ Saqlandi (${fmt(paidNow)} so'm), hisob yopildi va qoldiq keyingi oyga o'tdi!`);
+        showToast(`✅ Saqlandi (${fmt(paidNow)} so'm), kunlar 0 ga tushirildi va qoldiq keyingi oyga o'tdi!`);
       }
     };
 
@@ -1187,7 +1105,15 @@
               <button onclick="deleteWorkerConfirm('${code}')" class="text-gray-400 hover:text-rose-500 text-xs p-1">🗑</button>
             </div>
 
-            ${periodBars(s)}
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px] font-semibold">
+                <span class="text-gray-600">Ishladi: ${s.workedCur} kun (Pauza: ${s.pausedCur})</span>
+                <span class="text-blue-600">${s.percentCur}% (${fmt(s.earnedCur)} so'm)</span>
+              </div>
+              <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div class="h-full bg-blue-600 rounded-full transition-all" style="width: ${Math.min(100, s.percentCur)}%"></div>
+              </div>
+            </div>
 
             <div class="flex items-center justify-between pt-1 border-t border-gray-100 text-xs">
               <div>
@@ -1241,7 +1167,7 @@
         `;
       });
 
-      document.getElementById('payout-period-title').textContent = `Davr har oyning ${BRANCH_PAYDAY[currentBranch]}-sanasida yopiladi`;
+      document.getElementById('payout-period-title').textContent = `${getCurrentPeriodLabel()} (${getTodayStr()} gacha)`;
       const payoutListEl = document.getElementById('payout-workers-list');
       payoutListEl.innerHTML = '';
 
@@ -1273,7 +1199,7 @@
         `;
       } else {
         unpaidCodes.forEach((code, idx) => {
-          const s = getPayoutSummary(code);
+          const s = getWorkerSummary(code);
           if (s.currentBalance > 0) remainingPayoutSum += s.currentBalance;
 
           let carryText = '';
@@ -1288,20 +1214,20 @@
                 <div class="flex items-center justify-between gap-1">
                   <p class="text-sm font-extrabold text-gray-900">${idx + 1}. ${esc(s.name)}</p>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 whitespace-nowrap">
-                    📅 Har oyning ${BRANCH_PAYDAY[s.branch] || 1}-sanasida oylik berish
+                    📅 Har oyning 1-sanasida oylik berish
                   </span>
                 </div>
                 <p class="text-[11px] text-gray-500 mt-1">
-                  Ishladi: <b>${s.workedCur} kun</b> (${s.startDate} dan ${s.periodEnd} gacha) • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${penText}${carryText}
+                  Shu kungacha ishladi: <b>${s.workedCur} kun</b> (${s.startDate} dan) • Yig'ilgan: <b>${fmt(s.earnedCur)}</b> • Olgan: ${fmt(s.totalTaken)}${penText}${carryText}
                 </p>
                 <p class="text-xs font-extrabold ${s.currentBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-1">
-                  ${s.currentBalance >= 0 ? `${s.periodEnd} gacha sof balans: +${fmt(s.currentBalance)} so'm` : `${s.periodEnd} gacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`}
+                  ${s.currentBalance >= 0 ? `Shu kungacha sof balans: +${fmt(s.currentBalance)} so'm` : `Shu kungacha qarzi: -${fmt(Math.abs(s.currentBalance))} so'm`}
                 </p>
               </div>
               <div class="grid grid-cols-2 gap-2 pt-1">
                 ${s.currentBalance > 0 ? `
                   <button onclick="payFullWorker('${code}')" class="bg-blue-600 active:bg-blue-700 text-white text-[11px] font-bold py-2.5 px-2 rounded-xl leading-tight">
-                    💵 To'liq (${s.periodEnd.slice(5)} gacha): ${fmt(s.currentBalance)}
+                    💵 To'liq (shu kungacha): ${fmt(s.currentBalance)}
                   </button>
                 ` : `
                   <button disabled class="bg-gray-100 text-gray-400 text-[11px] font-bold py-2.5 px-2 rounded-xl">

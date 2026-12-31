@@ -120,22 +120,6 @@
       </div>`;
     }
 
-    // Oylik kechiksa: yopilmagan eski davr va yangi davr alohida indikatorda
-    function lateBars(l) {
-      if (!l) return "";
-      const bar = (title, sub, percent, amount, color) => `<div>
-          <div class="flex justify-between text-xs font-bold text-gray-800 gap-2"><span>${title}</span><span class="whitespace-nowrap">${percent}%</span></div>
-          <div class="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden mt-1.5">
-            <div class="h-full ${color} rounded-full" style="width: ${Math.max(0, Math.min(100, percent))}%"></div>
-          </div>
-          <div class="flex justify-between text-[11px] text-gray-500 mt-1 gap-2"><span>${sub}</span><b class="whitespace-nowrap ${amount < 0 ? "text-rose-600" : "text-emerald-600"}">${amount < 0 ? "−" : ""}${fmt(Math.abs(amount))}</b></div>
-        </div>`;
-      return `<div class="bg-white p-4 rounded-2xl card-shadow border border-gray-100 space-y-3">
-          ${bar("⏰ Eski davr (hali berilmagan)", `${esc(l.old_start)} — ${esc(l.old_end)} · ${l.old_days} kun`, l.old_percent, l.old_balance, "bg-amber-500")}
-          ${bar("🆕 Yangi davr", `${esc(l.new_start)} dan · ${l.new_days} kun${l.new_bonus ? ` · bonus +${fmt(l.new_bonus)}` : ""}`, l.new_percent, l.new_balance, "bg-blue-600")}
-        </div>`;
-    }
-
     function renderWorker(w) {
       const balance = w.current_balance;
       const balanceCard = balance >= 0
@@ -201,8 +185,6 @@
           </div>
 
           ${balanceCard}
-
-          ${lateBars(w.late)}
 
           <div class="grid grid-cols-3 gap-2.5">
             <div class="bg-white p-3 rounded-2xl card-shadow border border-gray-100">
